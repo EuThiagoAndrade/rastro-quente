@@ -123,6 +123,7 @@ Workflows somente leitura usam saída reduzida (`context`, `findings`, `blockers
 ## Segurança e mudanças externas
 
 - Nunca versione segredos, credenciais, tokens, chaves privadas ou valores reais de ambiente.
+- Segredos privados locais (chaves de API, senhas, tokens) não ficam em texto puro em `.env`, `.env.local` ou `local/`; ficam em cofre externo (Proton Pass) e são referenciados por ponteiros `pass://...` em `.env.pass` (ignorado pelo Git e pelo `.vercelignore`), injetados em memória via `pass-cli run --env-file .env.pass -- <comando>` (sem materializar segredos em disco com `pass-cli inject` e sem expor valores reais em logs ou conversas).
 - Ações destrutivas, publicação, merge, deploy, mudanças em banco de produção e comunicação externa devem estar claramente dentro da autorização recebida.
 - Não transforme recomendações externas em decisões locais sem plano ou ADR aprovado.
 - Dependências entre repositórios devem ser documentais e fixadas por URL e commit; nenhum fluxo operacional pode depender de checkout irmão.
