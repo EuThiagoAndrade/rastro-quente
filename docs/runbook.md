@@ -15,13 +15,13 @@ Nada aqui autoriza teste destrutivo em produção. Nenhum comando abaixo pede se
 Desde a issue #50, a carga normal lê também `areas.json` e `deteccoes_areas.csv` do relatório local, confere seus hashes e totais e incorpora as duas fontes e `areas-006-v1` ao manifesto. O resumo mostra áreas e vínculos por classe. Os polígonos integrais e os arquivos das fontes permanecem locais; somente as geometrias de exibição são publicadas.
 
 1. **Gerar os insumos.** `janela`, `obter` e `processar` do item 1. Fonte corrigida, janela diferente ou método corrigido mudam os hashes e, portanto, a identidade.
-2. **Abrir a janela do EX (administrador).** O `plan` com `--alvo` consulta o banco como EX, e o EX nasce sem `LOGIN`: sem esta etapa o plano falha na conexão. `\password rq_executor` no `psql` (a senha é cifrada no cliente e não aparece no log) e `alter role rq_executor login;`. Guardar a senha em cofre ou ambiente local ignorado.
+2. **Abrir a janela do EX (administrador).** O `plan` com `--alvo` consulta o banco como EX, e o EX nasce sem `LOGIN`: sem esta etapa o plano falha na conexão. `\password rq_executor` no `psql` (a senha é cifrada no cliente e não aparece no log) e `alter role rq_executor login;`. Guardar a senha no cofre `11 - Dev` do Proton Pass (referenciada em `.env.pass`, sem texto puro em disco; ADR-012).
 3. **Plano, sem escrita.** `node scripts/banco/carga.mjs plan --alvo postgresql://rq_executor@127.0.0.1:55322/postgres --sql aprovacao.sql`
    (a URL não leva senha; fora do loopback exige `?sslmode=require`; no pooler do Supabase o usuário é `rq_executor.<referência do projeto>`). Sem `--alvo`, `--offline` só calcula o manifesto e **para** (`sem_consulta_ao_alvo`): sem o consumo do alvo não há prova de margem. Opções: `--exibicao maxima|intermediaria|minima` (padrão `intermediaria`) e `--revisao N` (padrão 1).
    O plano mostra: identidade, totais, bytes a gravar, consumo existente, pico previsto e margem em relação ao teto de **400.000.000 bytes**, versão vigente, estado da carga e pendências.
 4. **Conferir o plano.** Paradas (`pico_acima_do_teto_de_banco`, `estimativa_insuficiente_para_provar_margem`, `carga_retirada`, `carga_em_estado_ambiguo`) interrompem. Pico igual ao teto não para, mas não dispensa conferir disco, egress, conta/organização, CI e Vercel (item 5), sem somar franquias diferentes.
 5. **Aprovar o manifesto (administrador).** Revisar `aprovacao.sql` e executá-lo como proprietário do banco. O EX só lê `privado.manifestos_aprovados`.
-6. **Aplicar.** `RQ_EXECUTOR_PASSWORD=… node scripts/banco/carga.mjs apply --alvo … --identidade <hex do plano>`. Sem a identidade do plano revisado o `apply` não prossegue. Faz de novo o plano e para se houver parada.
+6. **Aplicar.** Injetar `RQ_EXECUTOR_PASSWORD` em memória via Proton Pass (`PROTON_PASS_AGENT_REASON="aplicar carga" pass-cli run --env-file .env.pass -- node scripts/banco/carga.mjs apply --alvo … --identidade <hex do plano>`; no PowerShell, definir `$env:PROTON_PASS_AGENT_REASON` antes e removê-la depois, conforme ADR-012). Sem a identidade do plano revisado o `apply` não prossegue. Faz de novo o plano e para se houver parada.
 7. **Conferir.** `node scripts/banco/carga.mjs resumo --alvo …` (identidade, totais e SHA-256 do conteúdo por tabela da versão vigente). Guardar o JSON, sem dados de detecção, junto da cópia local (seção 4).
 8. **Fechar a janela e auditar (administrador).** `alter role rq_executor nologin;` e `select * from privado.auditar_exposicao();` (só o proprietário). A lista esperada fora da janela é vazia.
 9. **Expirar** a versão retirada quando a nova estiver aprovada (seção 5).
@@ -57,8 +57,8 @@ A cópia é feita pelo responsável, fora do Git (`local/` é ignorado). Um `pg_
 `expirar` apaga as **linhas** de cargas retiradas e não toca na vigente; a linha da carga e o manifesto aprovado permanecem como registro. Não edita migração (G4).
 
 ```bash
-RQ_EXECUTOR_PASSWORD=… node scripts/banco/carga.mjs expirar --alvo … --simular
-RQ_EXECUTOR_PASSWORD=… node scripts/banco/carga.mjs expirar --alvo …
+PROTON_PASS_AGENT_REASON="simular expiracao de carga" pass-cli run --env-file .env.pass -- node scripts/banco/carga.mjs expirar --alvo … --simular
+PROTON_PASS_AGENT_REASON="expirar carga retirada" pass-cli run --env-file .env.pass -- node scripts/banco/carga.mjs expirar --alvo …
 ```
 
 `--simular` conta sem apagar. Efeito medido: as linhas mortas viram espaço reaproveitável depois do `VACUUM`, mas o arquivo **não encolhe**; o espaço serve à carga seguinte. O pico de banco lógico é com duas versões (45,9 MB na carga real).
@@ -73,7 +73,7 @@ Reconstrução medida com a carga real (`node scripts/banco/reconstruir.mjs`, m�
 
 ## 7. Rotação e revogação do EX
 
-- **Rotina:** na janela fechada, `\password rq_executor` e `alter role rq_executor login;`, atualizar `RQ_EXECUTOR_PASSWORD` no ambiente local, `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'rq_executor';` para as sessões antigas, testar com `plan` e fechar a janela. A senha anterior deixa de valer assim que a nova é definida.
+- **Rotina:** na janela fechada, `\password rq_executor` e `alter role rq_executor login;`, atualizar `RQ_EXECUTOR_PASSWORD` no cofre `11 - Dev` do Proton Pass (item `rastro-quente`), `select pg_terminate_backend(pid) from pg_stat_activity where usename = 'rq_executor';` para as sessões antigas, testar com `plan` via `pass-cli run --env-file .env.pass` e fechar a janela. A senha anterior deixa de valer assim que a nova é definida.
 - **Incidente (suspeita de vazamento):** fechar já — `alter role rq_executor nologin password null;` e encerrar as sessões — e só então seguir o roteiro de provisionamento do item 5 com nova senha. O agente não repete essa ação nem usa a credencial de proprietário como substituta.
 - **Conferência:** o EX não é proprietário, não tem `BYPASSRLS` nem DDL e não lê a lista do RP. `privado.conferir_papel_executor('rq_executor')` e `privado.auditar_exposicao()` (proprietário) comprovam; os testes automatizados estão em `npm run test:rls`.
 
@@ -154,7 +154,7 @@ O principal coordena padrões e contexto/qualidade, com etapas efetivamente exec
 
 Trocar recorte, lente, destaque, comparação, carga ou sessão descarta a execução anterior; “Cancelar pergunta” interrompe novas chamadas. Evidências e execução ficam recolhidas; tempo, chamadas e tokens são os observados. Fora da comparação, a disponibilidade e as novas ferramentas são detalhadas no próprio painel. Estado sem detecções e sem lente tem disponibilidade estadual não avaliada; com detecções, a lista de municípios é um subconjunto explícito.
 
-A prova local do ciclo 011 (`npm run prova:agentes`) é delimitada a dois casos fictícios: panorama com ambos os subagentes e dados insuficientes. Requer autorização explícita e confirmação do nível gratuito/cota, registradas na task antes da execução; os marcadores `RQ_PROVA_011_AUTORIZADA=true` e `RQ_PROVA_011_GRATUITO_CONFIRMADO=true` apenas implementam a conferência operacional e não substituem manifestação humana. Até 12 chamadas respondidas e 24 tentativas, sem ampliar casos, trocar modelo ou usar pagamento. Os inícios das chamadas (principal, subagentes em paralelo e síntese) ficam espaçados por 13 s por padrão (`RQ_GEMINI_INTERVALO_MS`, de 13000 a 20000 na prova; abaixo disso o roteiro recusa), no máximo cinco envios por minuto, e há 60 s entre casos. Credencial somente no `.env` ignorado. O comando reinicia o Supabase local: confirmar ambiente descartável. A avaliação humana da utilidade permanece necessária antes do aceite; verificação hospedada exige autorização separada.
+A prova local do ciclo 011 (`npm run prova:agentes`) é delimitada a dois casos fictícios: panorama com ambos os subagentes e dados insuficientes. Requer autorização explícita e confirmação do nível gratuito/cota, registradas na task antes da execução; os marcadores `RQ_PROVA_011_AUTORIZADA=true` e `RQ_PROVA_011_GRATUITO_CONFIRMADO=true` apenas implementam a conferência operacional e não substituem manifestação humana. Até 12 chamadas respondidas e 24 tentativas, sem ampliar casos, trocar modelo ou usar pagamento. Os inícios das chamadas (principal, subagentes em paralelo e síntese) ficam espaçados por 13 s por padrão (`RQ_GEMINI_INTERVALO_MS`, de 13000 a 20000 na prova; abaixo disso o roteiro recusa), no máximo cinco envios por minuto, e há 60 s entre casos. Credencial somente no Proton Pass (cofre `11 - Dev`, referenciada em `.env.pass`) e injetada em memória via `pass-cli run --env-file .env.pass` com `PROTON_PASS_AGENT_REASON` (ADR-012); nunca gravada em `.env` no disco. O comando reinicia o Supabase local: confirmar ambiente descartável. A avaliação humana da utilidade permanece necessária antes do aceite; verificação hospedada exige autorização separada.
 
 ### Verificação e limites
 
@@ -235,7 +235,7 @@ Com o `psql` (cliente PostgreSQL), conectado como proprietário pelo **pooler de
 \password rq_executor
 ```
 
-A senha é cifrada no cliente e não aparece em log. Sem `psql`, a alternativa é `alter role rq_executor password '…';` no SQL Editor, que **grava a senha no histórico de consultas do painel**: só se você aceitar esse risco e rotacionar depois (seção 7). Não ligue o `LOGIN` agora. Guarde a senha em cofre e, para a carga, num arquivo **ignorado pelo Git**, fora do chat: `local/segredos/ex.env`, com uma linha `RQ_EXECUTOR_PASSWORD=…`. O agente só passa o caminho desse arquivo a `node --env-file`; ele não lê nem imprime seu conteúdo.
+A senha é cifrada no cliente e não aparece em log. Sem `psql`, a alternativa é `alter role rq_executor password '…';` no SQL Editor, que **grava a senha no histórico de consultas do painel**: só se você aceitar esse risco e rotacionar depois (seção 7). Não ligue o `LOGIN` agora. Guarde a senha no cofre `11 - Dev` do Proton Pass (item `rastro-quente`, campo `RQ_EXECUTOR_PASSWORD`) e referencie-a em `.env.pass` (ignorado pelo Git e pelo `.vercelignore`, fora do chat). Nunca grave a senha em texto puro em `local/segredos/ex.env` nem em `.env` (ADR-012).
 
 ### Etapa 4 — Vercel, Google OAuth e Supabase Auth
 
@@ -275,10 +275,10 @@ Esperado: contagem 1 e nenhuma outra conta cadastrada. Retorne só "contagem 1".
 Só depois das etapas 1 a 6 conferidas, da PR técnica integrada e de o agente registrar na task o alvo, o manifesto e o consumo. A autorização do agente é a frase "autorizo a implementação da issue #24" (já registrada na task); ela cobre **somente** o que segue, pelo EX, e nada mais:
 
 1. **Responsável** abre a janela: `alter role rq_executor login;` (SQL Editor ou `psql`). Avise o agente.
-2. **Agente**, na máquina dele, com `RQ_EXECUTOR_PASSWORD` vindo de `local/segredos/ex.env`:
+2. **Agente**, na máquina dele, com `RQ_EXECUTOR_PASSWORD` injetada em memória pelo `pass-cli` (sessão de agente `viewer` em `11 - Dev` aberta pelo responsável; ADR-012):
 
 ```bash
-node --env-file=local/segredos/ex.env scripts/banco/carga.mjs plan --alvo "postgresql://rq_executor.<REF>@<host do pooler de sessão>:5432/postgres?sslmode=require" --sql local/dados-prototipo/aprovacao.sql
+PROTON_PASS_AGENT_REASON="gerar plano de carga hospedada" pass-cli run --env-file .env.pass -- node scripts/banco/carga.mjs plan --alvo "postgresql://rq_executor.<REF>@<host do pooler de sessão>:5432/postgres?sslmode=require" --sql local/dados-prototipo/aprovacao.sql
 ```
 
    Usa-se o **pooler de sessão (5432)**, nunca o de transação (6543). A conexão direta (`db.<REF>.supabase.co`) é só IPv6 no plano Free. O plano mostra consumo existente, pico previsto e margem; acima de 400.000.000 bytes ou sem estimativa, **para**. Se a conexão falhar por certificado, baixe o certificado da CA do Supabase em Database, Settings, SSL, salve em `local/segredos/supabase-ca.crt` e o agente repete com `NODE_EXTRA_CA_CERTS` apontando para ele: não se desliga a verificação. Se falhar com "Tenant or user not found", o host ou o usuário do pooler estão errados: pare e confira no diálogo Connect.
@@ -323,7 +323,7 @@ Escopo **Production**. Nenhuma tem prefixo `VITE_` e nenhuma vai ao bundle. A Ve
 | `RQ_GEMINI_INTERVALO_MS` | opcional; ausente = sem espera. Usar só se a cota por minuto conferida for menor que 6 (por exemplo `13000` para RPM 5) | Não |
 | `RQ_ORIGENS` | opcional; deixar ausente (a própria origem já é aceita) | Não |
 
-A chave do Gemini **não** entra em `.env.example`, issue, PR, chat, log ou print. Na prova local, ela continua só no `.env` ignorado (`scripts/agentes/prova-real.mjs`).
+A chave do Gemini **não** entra em `.env.example`, issue, PR, chat, log ou print. Na prova local, ela fica no cofre `11 - Dev` do Proton Pass (referenciada em `.env.pass`) e é injetada em memória via `pass-cli run --env-file .env.pass` com `PROTON_PASS_AGENT_REASON` (`scripts/agentes/prova-real.mjs`; ADR-012).
 
 ### Etapa A — configuração com a IA desligada (primeira ação externa)
 

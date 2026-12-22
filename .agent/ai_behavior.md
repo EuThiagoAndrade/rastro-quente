@@ -124,6 +124,12 @@ Workflows somente leitura usam saída reduzida (`context`, `findings`, `blockers
 
 - Nunca versione segredos, credenciais, tokens, chaves privadas ou valores reais de ambiente.
 - Segredos privados locais (chaves de API, senhas, tokens) não ficam em texto puro em `.env`, `.env.local` ou `local/`; ficam em cofre externo (Proton Pass) e são referenciados por ponteiros `pass://...` em `.env.pass` (ignorado pelo Git e pelo `.vercelignore`), injetados em memória via `pass-cli run --env-file .env.pass -- <comando>` (sem materializar segredos em disco com `pass-cli inject` e sem expor valores reais em logs ou conversas).
+- O `pass-cli` local fica conectado somente como agente (`pass-cli agent`), nunca na conta pessoal (`ADR-012`):
+  - um agente por computador (`dev-casa`, `dev-trabalho`), papel `viewer` (somente leitura) e acesso restrito ao cofre `11 - Dev`;
+  - no `11 - Dev` só entram segredos de desenvolvimento; senhas administrativas, tokens pessoais de CLI, códigos de 2FA e logins pessoais ficam em cofre inacessível a agentes;
+  - a sessão do agente dura 2 horas e só o responsável a inicia ou renova, em terminal fora do aplicativo do agente de IA; se vencer, peça a ele; nunca peça, leia, registre nem grave o token `pst_...`;
+  - todo `pass-cli run` exige o motivo em `PROTON_PASS_AGENT_REASON` (até 300 caracteres, registrado na auditoria), sem segredos, tokens ou dados pessoais;
+  - o hook `.githooks/pre-commit` (`git config core.hooksPath .githooks`) e o job `segredos` no CI bloqueiam `.env*` (exceto `.env.example`) e tokens `pst_...`, inclusive em texto UTF-16.
 - Ações destrutivas, publicação, merge, deploy, mudanças em banco de produção e comunicação externa devem estar claramente dentro da autorização recebida.
 - Não transforme recomendações externas em decisões locais sem plano ou ADR aprovado.
 - Dependências entre repositórios devem ser documentais e fixadas por URL e commit; nenhum fluxo operacional pode depender de checkout irmão.

@@ -133,3 +133,67 @@ jobs:
       - name: Stop local Supabase
         if: always()
         run: npx supabase stop --no-backup
+
+  segredos:
+    name: Secrets scan and pre-commit hook
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        # actions/checkout v6.1.0
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - name: Setup Node.js 24
+        # actions/setup-node v6.5.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test pre-commit hook and gitleaks config
+        run: npm run test:seguranca
+      # O gitleaks ignora o que o Git trata como binário, como texto em UTF-16. Com este `textconv`,
+      # o Git lhe entrega o conteúdo sem os bytes nulos, como no `pre-commit`. Fica em
+      # `info/attributes`, que prevalece sobre qualquer `.gitattributes`: um `binary` ali esconderia o
+      # arquivo da varredura. PDF e imagem ficam de fora, porque o gitleaks já os ignora pela extensão.
+      - name: Git exposes UTF-16 text to gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' '* diff=semnulo' '*.pdf -diff' '*.png -diff' '*.jpg -diff' \
+            > "$(git rev-parse --git-path info/attributes)"
+          git config --global diff.semnulo.textconv "LC_ALL=C sed 's/\x00//g' --"
+      # Chamada direta, varrendo todo o histórico com `.gitleaks.toml`.
+      - name: Scan history with gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+      # Prova que a regra do Proton Pass em `.gitleaks.toml` está ativa, no mesmo modo da varredura
+      # acima, em UTF-8 e nas codificações do Windows. O token é fictício e montado em partes, para
+      # não ser detectado neste arquivo.
+      - name: Verify gitleaks detects Proton Pass token (UTF-8 and UTF-16)
+        shell: bash
+        run: |
+          set -euo pipefail
+          amostra="$RUNNER_TEMP/amostra"
+          achados="$RUNNER_TEMP/achados.json"
+          git init -q "$amostra"
+          cp "$(git rev-parse --git-path info/attributes)" "$amostra/.git/info/attributes"
+          echo '* -diff' > "$amostra/.gitattributes" # não pode desligar o textconv
+          token() { printf '%s%s::%s\r\n' pst _a8Kd93LmQz71XvBn04TyRw65 Zx81PqLm37VbNc92KdJf46Hs; }
+          token > "$amostra/utf8.txt"
+          { printf '\xff\xfe'; token | iconv -t UTF-16LE; } > "$amostra/le-com-bom.txt"
+          { printf '\xfe\xff'; token | iconv -t UTF-16BE; } > "$amostra/be-com-bom.txt"
+          token | iconv -t UTF-16LE > "$amostra/le-sem-bom.txt"
+          token | iconv -t UTF-16BE > "$amostra/be-sem-bom.txt"
+          { seq 3000; token | iconv -t UTF-16LE; } > "$amostra/misto.txt"
+          git -C "$amostra" add .
+          git -C "$amostra" -c user.name=teste -c user.email=teste@example.com commit -q -m amostra
+          codigo=0
+          ./gitleaks git --config .gitleaks.toml --redact --exit-code 42 \
+            --report-format json --report-path "$achados" "$amostra" || codigo=$?
+          test "$codigo" -eq 42
+          jq -e '[.[] | select(.RuleID == "proton-pass-token") | .File] | unique
+            == ["be-com-bom.txt", "be-sem-bom.txt", "le-com-bom.txt", "le-sem-bom.txt", "misto.txt", "utf8.txt"]' "$achados"

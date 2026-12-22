@@ -1,7 +1,8 @@
 // Ciclo 011, issue #107 — dois casos fictícios com Gemini real sob o handler, Auth e RLS locais.
 // Só executar após autorização e confirmação humana do nível gratuito/cota registradas na task.
 // Limites: 12 chamadas respondidas, até 24 tentativas; sem repetição de casos nem troca de modelo.
-// Credencial apenas no .env ignorado. O relatório registra medições e resultados, nunca segredos.
+// Credencial injetada em memória via Proton Pass (`pass-cli run --env-file .env.pass` com `PROTON_PASS_AGENT_REASON`; ADR-012).
+// O relatório registra medições e resultados, nunca segredos.
 import { sqlAdmin, statusLocal } from '../banco/local.mjs';
 import { CONTAS, cadastrarRp, criarConta, removerConta, tokenDe } from '../../tests/e2e/contas.mjs';
 import { IDENTIDADE, SQL_LIMPEZA, sqlFixture } from '../../tests/e2e/fixture.mjs';
@@ -16,7 +17,7 @@ const diagnostico = process.env.RQ_PROVA_DIAGNOSTICO === '1';
 
 const chave = process.env.RQ_GEMINI_CHAVE ?? '';
 if (!chave) {
-  process.stderr.write('RQ_GEMINI_CHAVE ausente: conclua a ação externa da issue #107 e grave a chave só no .env local (ignorado).\n');
+  process.stderr.write('RQ_GEMINI_CHAVE ausente: conclua a ação externa da issue #107 e injete a chave em memória via pass-cli run --env-file .env.pass (com PROTON_PASS_AGENT_REASON; ADR-012).\n');
   process.exit(2);
 }
 // A autorização e a confirmação da cota são precondições humanas do plano 011.
