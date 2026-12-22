@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,11 +18,8 @@ async function montar({ firms = null, itens = [], chave = null } = {}) {
   const raiz = await mkdtemp(path.join(tmpdir(), 'rq-obter-'));
   const fontesPath = path.join(raiz, 'fontes.json');
   await writeFile(fontesPath, JSON.stringify({ itens, firms }));
-  if (chave) {
-    await mkdir(path.join(raiz, 'local', 'prova-dados'), { recursive: true });
-    await writeFile(path.join(raiz, 'local', 'prova-dados', '.env'), `MAP_KEY=${chave}\n`);
-  }
-  return { raiz, fontesPath };
+  const env = chave ? { MAP_KEY: chave } : {};
+  return { raiz, fontesPath, env };
 }
 
 const itemInpe = () => ({
@@ -71,14 +68,11 @@ test('sanitizar troca a chave e a forma codificada', () => {
     'https://firms.modaps.eosdis.nasa.gov/api/area/csv/{MAP_KEY}/VIIRS_SNPP_NRT/1,2,3,4/5/2026-08-01');
 });
 
-test('lerChave: ausente, vazia e com aspas', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'rq-env-'));
-  assert.equal(await lerChave(path.join(dir, '.env')), null);
-  await writeFile(path.join(dir, '.env'), 'OUTRA=1\nMAP_KEY="abc123"\n');
-  assert.equal(await lerChave(path.join(dir, '.env')), 'abc123');
-  await writeFile(path.join(dir, '.env'), 'MAP_KEY=\n');
-  assert.equal(await lerChave(path.join(dir, '.env')), null);
-  await limpar(dir);
+test('lerChave: ausente, vazia, espaços e preenchida no ambiente', () => {
+  assert.equal(lerChave({}), null);
+  assert.equal(lerChave({ OUTRA: '1', MAP_KEY: '  abc123  ' }), 'abc123');
+  assert.equal(lerChave({ MAP_KEY: '' }), null);
+  assert.equal(lerChave({ MAP_KEY: '   ' }), null);
 });
 
 test('obter é idempotente: com o mesmo SHA-256 não baixa de novo', async () => {
@@ -134,9 +128,9 @@ test('download truncado é recusado', async () => {
 });
 
 test('FIRMS sem MAP_KEY fica pendente e não faz requisição', async () => {
-  const { raiz, fontesPath } = await montar({ itens: [], firms: firmsCfg() });
+  const { raiz, fontesPath, env } = await montar({ itens: [], firms: firmsCfg() });
   let chamadas = 0;
-  const r = await executar({ raiz, fontesPath, fetchFn: async () => { chamadas += 1; return resposta(''); }, agora: AGORA });
+  const r = await executar({ raiz, fontesPath, fetchFn: async () => { chamadas += 1; return resposta(''); }, agora: AGORA, env });
   assert.equal(r.codigo, SAIDA.PENDENTE);
   assert.equal(chamadas, 0);
   await limpar(raiz);
@@ -158,9 +152,9 @@ function fetchFirms({ falhar = false, corpoErro = null } = {}) {
 }
 
 test('FIRMS com chave: janelas consecutivas, URL real só na requisição e registro sanitizado', async () => {
-  const { raiz, fontesPath } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
+  const { raiz, fontesPath, env } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
   const fetchFn = fetchFirms();
-  const r = await executar({ raiz, fontesPath, fetchFn, agora: AGORA });
+  const r = await executar({ raiz, fontesPath, fetchFn, agora: AGORA, env });
   assert.equal(r.codigo, SAIDA.OK);
   const area = fetchFn.urls.filter((u) => u.includes('/api/area/'));
   assert.equal(area.length, 3);
@@ -175,7 +169,7 @@ test('FIRMS com chave: janelas consecutivas, URL real só na requisição e regi
 
   // idempotência com chave: nada é baixado de novo
   const antes = fetchFn.urls.length;
-  const r2 = await executar({ raiz, fontesPath, fetchFn, agora: AGORA });
+  const r2 = await executar({ raiz, fontesPath, fetchFn, agora: AGORA, env });
   assert.equal(r2.resumo.inalterado, 3);
   assert.equal(fetchFn.urls.length, antes);
   await limpar(raiz);
@@ -188,13 +182,13 @@ test('sanitização: a chave não aparece em fontes.json, proveniência, log nem
     { nome: 'API que devolve a chave no corpo do erro', opcoes: { corpoErro: `Invalid MAP_KEY ${CHAVE}` } },
   ];
   for (const { nome, opcoes } of cenarios) {
-    const { raiz, fontesPath } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
+    const { raiz, fontesPath, env } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
     const saida = [];
     const original = console.log;
     console.log = (...args) => saida.push(args.join(' '));
     let r;
     try {
-      r = await executar({ raiz, fontesPath, fetchFn: fetchFirms(opcoes), agora: AGORA });
+      r = await executar({ raiz, fontesPath, fetchFn: fetchFirms(opcoes), agora: AGORA, env });
     } finally {
       console.log = original;
     }
@@ -208,8 +202,8 @@ test('sanitização: a chave não aparece em fontes.json, proveniência, log nem
 });
 
 test('resposta de erro do FIRMS não é gravada como bruto', async () => {
-  const { raiz, fontesPath } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
-  const r = await executar({ raiz, fontesPath, fetchFn: fetchFirms({ corpoErro: 'Invalid MAP_KEY.' }), agora: AGORA });
+  const { raiz, fontesPath, env } = await montar({ itens: [], firms: firmsCfg(), chave: CHAVE });
+  const r = await executar({ raiz, fontesPath, fetchFn: fetchFirms({ corpoErro: 'Invalid MAP_KEY.' }), agora: AGORA, env });
   assert.equal(r.codigo, SAIDA.ERRO);
   assert.match(r.erro, /Resposta inesperada do FIRMS/);
   const fontes = JSON.parse(await readFile(fontesPath, 'utf8'));

@@ -1,17 +1,18 @@
 // Ciclo 013 (issue #115) — prova real local da interpretação da "Pergunte ao mapa" com o Gemini. Roda o catálogo de
 // perguntas abaixo contra um modelo (padrão: o modelo reserva) e confere cada interpretação, depois do validador comum,
 // contra o resultado esperado. Sem banco: a janela é a do teste unitário e os municípios usam nomes públicos com
-// códigos fictícios. Chave só no `.env` local (ignorado); a saída registra pergunta, resultado e duração, nunca a chave.
+// códigos fictícios. Chave injetada em memória via Proton Pass (`pass-cli run --env-file .env.pass` com
+// `PROTON_PASS_AGENT_REASON`; ADR-012); a saída registra pergunta, resultado e duração, nunca a chave.
 //
-//   npm run prova:interpretar                         → gemini-3.5-flash
-//   RQ_PROVA_MODELO=gemini-3.1-flash-lite npm run prova:interpretar
+//   PROTON_PASS_AGENT_REASON="prova interpretar" pass-cli run --env-file .env.pass -- npm run prova:interpretar
+//   PROTON_PASS_AGENT_REASON="prova interpretar" RQ_PROVA_MODELO=gemini-3.1-flash-lite pass-cli run --env-file .env.pass -- npm run prova:interpretar
 import { criarGemini } from '../../servidor/gemini.ts';
 import { MODELO_FIXADO, MODELO_RESERVA } from '../../servidor/config.ts';
 import { ESQUEMA_INTERPRETACAO, instrucaoSistema, validarInterpretacao } from '../../src/pergunte.ts';
 
 const chave = process.env.RQ_GEMINI_CHAVE ?? '';
 if (!chave) {
-  process.stderr.write('RQ_GEMINI_CHAVE ausente: grave a chave só no .env local (ignorado).\n');
+  process.stderr.write('RQ_GEMINI_CHAVE ausente: injete em memória via pass-cli run --env-file .env.pass (com PROTON_PASS_AGENT_REASON; ADR-012).\n');
   process.exit(2);
 }
 const modelo = process.env.RQ_PROVA_MODELO || MODELO_RESERVA;

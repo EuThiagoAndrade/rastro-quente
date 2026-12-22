@@ -27,22 +27,9 @@ function erroSanitizado(prefixo, causa, chave) {
   return new Error(sanitizar(`${prefixo}${detalhe ? `: ${detalhe}` : ''}`, chave));
 }
 
-export async function lerChave(arquivoEnv) {
-  let texto;
-  try {
-    texto = await readFile(arquivoEnv, 'utf8');
-  } catch (e) {
-    if (e.code === 'ENOENT') return null;
-    throw new Error(`Não foi possível ler ${path.basename(arquivoEnv)}.`);
-  }
-  for (const linha of texto.split(/\r?\n/)) {
-    const m = /^\s*MAP_KEY\s*=\s*(.*?)\s*$/.exec(linha);
-    if (m) {
-      const valor = m[1].replace(/^(["'])(.*)\1$/, '$2');
-      return valor || null;
-    }
-  }
-  return null;
+export function lerChave(env = process.env) {
+  const valor = String(env?.MAP_KEY ?? '').trim();
+  return valor || null;
 }
 
 const iso = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -243,11 +230,11 @@ function itensFirms(fontes) {
   return itens;
 }
 
-export async function executar({ raiz, fontesPath = path.join(AQUI, 'fontes.json'), fetchFn = fetch, agora = () => new Date() }) {
+export async function executar({ raiz, fontesPath = path.join(AQUI, 'fontes.json'), fetchFn = fetch, agora = () => new Date(), env = process.env }) {
   const dirLocal = path.join(raiz, 'local', 'prova-dados');
   const provPath = path.join(dirLocal, 'proveniencia.json');
   const fontes = JSON.parse(await readFile(fontesPath, 'utf8'));
-  const chave = await lerChave(path.join(dirLocal, '.env'));
+  const chave = lerChave(env);
   const log = [];
   const brutosExtras = {};
   const ctx = {
@@ -278,8 +265,8 @@ export async function executar({ raiz, fontesPath = path.join(AQUI, 'fontes.json
     if (fontes.firms) {
       if (!fontes.firms.produtos && chave) await decidirProdutosFirms(fontes, ctx);
       if (!fontes.firms.produtos) {
-        resumo.pendente.push('firms (MAP_KEY ausente em local/prova-dados/.env)');
-        escrever('pendente: firms — MAP_KEY ausente; ação externa do responsável');
+        resumo.pendente.push('firms (MAP_KEY ausente no ambiente; use pass-cli run --env-file .env.pass)');
+        escrever('pendente: firms — MAP_KEY ausente no ambiente; injete via pass-cli run --env-file .env.pass (ADR-012)');
       } else {
         for (const item of itensFirms(fontes)) {
           const estado = await garantirItem(item, ctx);
